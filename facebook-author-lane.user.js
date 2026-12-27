@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Facebook Author Lane
 // @namespace    local.facebook.minimal
-// @version      1.4.3
+// @version      1.4.4
 // @description  Arrange authors, media and post actions around the desktop Home feed.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
@@ -53,6 +53,7 @@
         }
         .fal-avatar-overflow { overflow:visible !important }
         .fal-header { z-index:2 }
+        .fal-centered-avatar { translate:0 var(--fal-avatar-offset, 0px) !important }
         .fal-card { position:relative }
         .fal-card:focus-within, .fal-card:hover { z-index:2 }
         .fal-mt { margin-top:2px !important }
@@ -128,10 +129,27 @@
     const heights = new ResizeObserver(records => {
         for (const {target} of records) {
             const row = target.parentElement;
-            if (rows.get(row) === target)
+            if (rows.get(row) === target) {
                 row.style.setProperty('--fal-height',Math.ceil(target.getBoundingClientRect().height + 1) + 'px');
+                requestAnimationFrame(() => centerShortAvatar(row, target));
+            }
         }
     });
+    function centerShortAvatar(row, header) {
+        if (rows.get(row) !== header || !row.isConnected) return;
+        const image = header.querySelector(avatar);
+        const picture = image?.closest('svg') || image;
+        if (!picture) return;
+        const card = row.closest(boundary) || row;
+        picture.classList.remove('fal-centered-avatar');
+        picture.style.removeProperty('--fal-avatar-offset');
+        const box = card.getBoundingClientRect(), pic = picture.getBoundingClientRect();
+        if (box.height <= pic.height + 8 && pic.height > 0) {
+            const offset = (box.top + box.bottom - pic.top - pic.bottom) / 2;
+            picture.style.setProperty('--fal-avatar-offset', offset + 'px');
+            picture.classList.add('fal-centered-avatar');
+        }
+    }
 
     function has(node,selector) {
         return node.matches(selector) || !!node.querySelector(selector);
@@ -205,6 +223,7 @@
         sizes.observe(row);
         arrangeName(header);
         compact(row,header);
+        requestAnimationFrame(() => centerShortAvatar(row,header));
         visible.observe(row);
     }
 
@@ -288,7 +307,13 @@
     // Only promote the action strip. Keep replies, comments and other cards in flow.
     const action = '[role="button"],button,a[aria-label]';
     const live = new Set(), strips = new Map(), scanned = new Set();
-    const sizes = new ResizeObserver(schedule);
+    const sizes = new ResizeObserver(records => {
+        schedule();
+        for (const {target} of records) {
+            const header = rows.get(target);
+            if (header) requestAnimationFrame(() => centerShortAvatar(target, header));
+        }
+    });
     let motion = 0;
     function getActions(row) {
         let post = row.closest(boundary) || row;
@@ -393,6 +418,10 @@
     },{rootMargin:'350px 0px'});
 
     function restore(row,header) {
+        for (const picture of header.querySelectorAll('.fal-centered-avatar')) {
+            picture.classList.remove('fal-centered-avatar');
+            picture.style.removeProperty('--fal-avatar-offset');
+        }
         const layout = compacted.get(row);
         if (layout) {
             layout.card.classList.remove('fal-card');
@@ -468,10 +497,10 @@
     window.addEventListener('urlchange',setup);
     window.addEventListener('popstate',setup);
     if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Author Lane 1.4.3 – Rescan and show status', () => {
+        GM_registerMenuCommand('Author Lane 1.4.4 – Rescan and show status', () => {
             setup();
             setTimeout(() => alert([
-                'Author Lane 1.4.3',
+                'Author Lane 1.4.4',
                 'Action lanes: ' + strips.size,
                 'Message markers: ' + document.querySelectorAll(message).length,
                 'Feed units: ' + document.querySelectorAll(boundary).length,
