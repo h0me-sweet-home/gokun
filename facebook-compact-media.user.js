@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Facebook Compact Post Media
 // @namespace    local.facebook.minimal
-// @version      1.7.0
+// @version      1.7.1
 // @description  Press H for media previews and ; for See more / See less on the focused post.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
@@ -23,6 +23,13 @@
     const candidates = assets + ',' + backgrounds + ',' + message;
     GM_addStyle(`
         [data-fcm="closed"] > .fcm-attachment { display:none !important }
+        .fcm-video-shell:has([data-fcm="closed"]),
+        .fcm-video-shell[data-fcm="closed"],
+        .fcm-video-shell:has(.fcm-lane:popover-open) {
+            height:0 !important; min-height:0 !important; max-height:0 !important;
+            padding-block:0 !important; margin-block:0 !important;
+            aspect-ratio:auto !important; border:0 !important; overflow:visible !important;
+        }
         .fcm-plain, .fcm-plain :is(div,span,p,strong,b,a) {
             background:none !important; color:var(--primary-text,CanvasText) !important;
             text-shadow:none !important; text-align:start !important;
@@ -144,6 +151,7 @@
         if (!old) return;
         if (old === selected) dismiss();
         const {box, media} = old;
+        for (const shell of old.shells || []) shell.classList.remove('fcm-video-shell');
         box.removeAttribute('data-fcm');
         media.classList.remove('fcm-attachment');
         media.style.removeProperty('--fcm-display');
@@ -266,7 +274,21 @@
                 media.style.setProperty('--fcm-display',display);
         }
         media.classList.add('fcm-attachment');
-        const entry = {box,asset,media,gallery,toggle};
+        const shells = [];
+        if (asset.tagName === 'VIDEO' || media.querySelector('video')) {
+            let child = media;
+            for (let parent = box; parent && parent !== boundary &&
+                 !parent.matches('main,[role="main"],[role="feed"],.fal-row');
+                 child = parent, parent = parent.parentElement) {
+                const otherContent = Array.from(parent.children).some(el => el !== child &&
+                    (el.textContent.trim() || el.matches('img,video,button,a,[role="button"],[role="link"],[contenteditable]') ||
+                     el.querySelector('img,video,button,a,[role="button"],[role="link"],[contenteditable]')));
+                if (otherContent) break;
+                shells.push(parent);
+                parent.classList.add('fcm-video-shell');
+            }
+        }
+        const entry = {box,asset,media,gallery,shells,toggle};
         function toggle(open) {
             if (open && selected) dismiss();
             if (!open && selected === entry) stopLane();
@@ -467,12 +489,12 @@
     window.addEventListener('urlchange',route);
     window.addEventListener('popstate',route);
     if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Compact Media 1.7 – Rescan and show status', () => {
+        GM_registerMenuCommand('Compact Media 1.7.1 – Rescan and show status', () => {
             route();
             if (!active) return alert('Compact Media is only active on Facebook Home.');
             for (const box of entries.keys()) clear(box);
             queue(document.body);
-            requestAnimationFrame(() => alert('Compact Media 1.7 · Home\n' +
+            requestAnimationFrame(() => alert('Compact Media 1.7.1 · Home\n' +
                 document.querySelectorAll('.fcm-plain').length + ' normalized text posts\n' +
                 'Follow mode: ' + (following ? 'on' : 'off') + '\n' +
                 document.querySelectorAll('[role="feed"]').length + ' feed containers\n' +
