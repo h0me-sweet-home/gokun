@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Facebook Compact Post Media
 // @namespace    local.facebook.minimal
-// @version      1.4.0
+// @version      1.5.0
 // @description  Press H to toggle left-side media previews that follow J/K feed navigation.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
@@ -19,8 +19,23 @@
     const message = '[data-ad-preview="message"],[data-ad-comet-preview="message"],[data-ad-rendering-role="story_message"]';
     const exclude = '[role="dialog"],[role="comment"],[aria-label^="Comment by"],[aria-label^="Reply by"],[contenteditable="true"],[role="banner"],[role="navigation"],[role="complementary"],[role="toolbar"],[data-pagelet*="Stories"],h2,h3,h4';
     const controls = 'h2,h3,h4,[contenteditable="true"],[role="toolbar"],[aria-label="Like"],[aria-label="Comment"]';
+    const backgrounds = '[style*="background-image"],[style*="background-color"],[style*="background:"]';
+    const candidates = assets + ',' + backgrounds + ',' + message;
     GM_addStyle(`
         [data-fcm="closed"] > .fcm-attachment { display:none !important }
+        .fcm-plain, .fcm-plain :is(div,span,p,strong,b,a) {
+            background:none !important; color:var(--primary-text,CanvasText) !important;
+            text-shadow:none !important; text-align:start !important;
+            font-size:15px !important; font-weight:400 !important; line-height:1.4 !important;
+            position:static !important; transform:none !important; aspect-ratio:auto !important;
+            height:auto !important; min-height:0 !important; max-height:none !important;
+            width:auto !important; max-width:none !important; padding:0 !important;
+            margin:0 !important; overflow:visible !important; -webkit-line-clamp:unset !important;
+            align-items:stretch !important; justify-content:start !important;
+        }
+        .fcm-plain { display:block !important; padding:6px 12px !important; overflow-wrap:anywhere }
+        .fcm-plain a { color:var(--accent,#0866ff) !important }
+        .fcm-plain .fcm-decoration { display:none !important }
         .fcm-attachment.fcm-lane {
             position:fixed !important; inset:var(--fcm-top) auto auto var(--fcm-left) !important;
             width:var(--fcm-width) !important; min-width:0 !important; max-width:none !important;
@@ -122,8 +137,41 @@
             width >= 155 || (!width && el.naturalWidth >= 300);
     }
 
+    // A Facebook background post has live text, sometimes over a separate decorative image.
+    // Keep the original text nodes, emoji and links so selection and translation still work.
+    function normalizeText(seed) {
+        if (seed.closest('.fcm-plain') || seed.closest(exclude) || !seed.closest(scope)) return;
+        const photo = 'video,a[href*="/photo"],a[href*="/videos/"],a[href*="/reel/"]';
+        if (seed.closest(photo)) return;
+        let card = seed;
+        if (seed.matches('img,svg image')) {
+            if (!isAttachment(seed)) return;
+            card = seed.parentElement;
+        }
+        for (let i = 0; card && i < 7; i++, card = card.parentElement) {
+            if (card.matches(scope + ',article,' + controls) || card.querySelector(controls + ',' + photo)) return;
+            if (!card.textContent.trim()) continue;
+            const text = [card,...card.querySelectorAll('[dir="auto"],span,p,div')].find(el => {
+                if (!el.textContent.trim()) return false;
+                const style = getComputedStyle(el);
+                return parseFloat(style.fontSize) >= 19 && style.textAlign.includes('center');
+            });
+            if (!text) return;
+            const pictures = Array.from(card.querySelectorAll('img,svg image')).filter(isAttachment);
+            const style = getComputedStyle(card);
+            if (!pictures.length && style.backgroundImage === 'none' &&
+                ['transparent','rgba(0, 0, 0, 0)'].includes(style.backgroundColor) &&
+                !card.querySelector(backgrounds)) continue;
+            const box = card.closest('[data-fcm]') || card.querySelector('[data-fcm]');
+            if (box && entries.has(box) && (entries.get(box).media.contains(card) ||
+                card.contains(entries.get(box).media))) clear(box);
+            card.classList.add('fcm-plain');
+            for (const picture of pictures) (picture.closest('svg') || picture).classList.add('fcm-decoration');
+            return;
+        }
+    }
     function inspect(asset) {
-        if (asset.closest('.fcm-attachment') || !asset.closest(scope) || !isAttachment(asset)) return;
+        if (asset.closest('.fcm-plain,.fcm-attachment') || !asset.closest(scope) || !isAttachment(asset)) return;
         const boundary = asset.closest(scope);
         if (!boundary) return;
         // Walk out from the photo, stopping before the header or reactions.
@@ -257,8 +305,10 @@
     const pending = new Set();
     function queue(node) {
         if (!active || node.nodeType !== 1) return;
-        if (node.matches(assets)) pending.add(node);
-        for (const asset of node.querySelectorAll(assets)) pending.add(asset);
+        if (node.matches(candidates)) pending.add(node);
+        for (const asset of node.querySelectorAll(candidates)) pending.add(asset);
+        const parent = node.parentElement?.closest(message + ',.fcm-attachment');
+        if (parent && !parent.closest('.fcm-plain')) pending.add(parent);
         if (!frame && pending.size) frame = requestAnimationFrame(flush);
     }
     function flush() {
@@ -270,7 +320,8 @@
                 if (box.isConnected) queue(box);
             }
         }
-        for (const asset of pending) if (asset.isConnected) inspect(asset);
+        for (const asset of pending) if (asset.isConnected && !asset.matches('video')) normalizeText(asset);
+        for (const asset of pending) if (asset.isConnected && asset.matches(assets)) inspect(asset);
         pending.clear();
     }
     const observer = new MutationObserver(records => {
@@ -306,17 +357,20 @@
             frame = 0;
             pending.clear();
             for (const post of entries.keys()) clear(post);
+            document.querySelectorAll('.fcm-plain,.fcm-decoration').forEach(el =>
+                el.classList.remove('fcm-plain','fcm-decoration'));
         }
     }
     window.addEventListener('urlchange',route);
     window.addEventListener('popstate',route);
     if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Compact Media 1.4 – Rescan and show status', () => {
+        GM_registerMenuCommand('Compact Media 1.5 – Rescan and show status', () => {
             route();
             if (!active) return alert('Compact Media is only active on Facebook Home.');
             for (const box of entries.keys()) clear(box);
             queue(document.body);
-            requestAnimationFrame(() => alert('Compact Media 1.4 · Home\n' +
+            requestAnimationFrame(() => alert('Compact Media 1.5 · Home\n' +
+                document.querySelectorAll('.fcm-plain').length + ' normalized text posts\n' +
                 'Follow mode: ' + (following ? 'on' : 'off') + '\n' +
                 document.querySelectorAll('[role="feed"]').length + ' feed containers\n' +
                 Array.from(document.querySelectorAll(assets)).filter(el => el.closest(scope)).length +
