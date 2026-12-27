@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Facebook Author Lane
 // @namespace    local.facebook.minimal
-// @version      1.4.0
+// @version      1.4.1
 // @description  Arrange authors, media and post actions around the desktop Home feed.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
@@ -42,6 +42,10 @@
             white-space:normal !important; overflow-wrap:anywhere;
         }
         .fal-header div { min-width:0 }
+        .fal-avatar-overflow { overflow:visible !important }
+        .fal-header { z-index:2 }
+        .fal-card { position:relative }
+        .fal-card:focus-within, .fal-card:hover { z-index:2 }
         .fal-mt { margin-top:2px !important }
         .fal-mb { margin-bottom:3px !important }
         .fal-pt { padding-top:2px !important }
@@ -201,6 +205,12 @@
         const marked = new Set();
         compacted.set(row,{card,marked});
         card.classList.add('fal-card');
+        // Facebook may clip the avatar at several nested card boundaries.
+        for (let p = header; p && !p.matches(root); p = p.parentElement) {
+            p.classList.add('fal-avatar-overflow');
+            marked.add(p);
+            if (p === card) break;
+        }
         function trim(el) {
             const css = getComputedStyle(el);
             for (const [prop,tag] of [['marginTop','mt'],['marginBottom','mb'],
@@ -371,7 +381,7 @@
         const layout = compacted.get(row);
         if (layout) {
             layout.card.classList.remove('fal-card');
-            for (const el of layout.marked) el.classList.remove('fal-mt','fal-mb','fal-pt','fal-pb');
+            for (const el of layout.marked) el.classList.remove('fal-mt','fal-mb','fal-pt','fal-pb','fal-avatar-overflow');
             compacted.delete(row);
         }
         visible.unobserve(row);
@@ -443,10 +453,10 @@
     window.addEventListener('urlchange',setup);
     window.addEventListener('popstate',setup);
     if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Author Lane 1.4 – Rescan and show status', () => {
+        GM_registerMenuCommand('Author Lane 1.4.1 – Rescan and show status', () => {
             setup();
             setTimeout(() => alert([
-                'Author Lane 1.4',
+                'Author Lane 1.4.1',
                 'Action lanes: ' + strips.size,
                 'Message markers: ' + document.querySelectorAll(message).length,
                 'Feed units: ' + document.querySelectorAll(boundary).length,
