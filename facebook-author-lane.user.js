@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Facebook Author Lane
 // @namespace    local.facebook.minimal
-// @version      1.4.2
+// @version      1.4.3
 // @description  Arrange authors, media and post actions around the desktop Home feed.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
@@ -214,11 +214,17 @@
         const marked = new Set();
         compacted.set(row,{card,marked});
         card.classList.add('fal-card');
-        // Facebook may clip the avatar at several nested card boundaries.
+        // A post can have an inner article and additional clipping wrappers
+        // outside it. Keep the path visible up to the feed itself.
         for (let p = header; p && !p.matches(root); p = p.parentElement) {
             p.classList.add('fal-avatar-overflow');
             marked.add(p);
-            if (p === card) break;
+        }
+        // Keep the picture's own SVG mask, but remove clipping from its HTML wrappers.
+        const picture = header.querySelector(avatar);
+        for (let p = (picture?.closest('svg') || picture)?.parentElement; p && p !== header; p = p.parentElement) {
+            p.classList.add('fal-avatar-overflow');
+            marked.add(p);
         }
         function trim(el) {
             const css = getComputedStyle(el);
@@ -462,10 +468,10 @@
     window.addEventListener('urlchange',setup);
     window.addEventListener('popstate',setup);
     if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Author Lane 1.4.2 – Rescan and show status', () => {
+        GM_registerMenuCommand('Author Lane 1.4.3 – Rescan and show status', () => {
             setup();
             setTimeout(() => alert([
-                'Author Lane 1.4.2',
+                'Author Lane 1.4.3',
                 'Action lanes: ' + strips.size,
                 'Message markers: ' + document.querySelectorAll(message).length,
                 'Feed units: ' + document.querySelectorAll(boundary).length,
