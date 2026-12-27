@@ -1,8 +1,8 @@
 ﻿// ==UserScript==
 // @name         Facebook Compact Post Media
 // @namespace    local.facebook.minimal
-// @version      1.3.0
-// @description  Press H to toggle the focused post's media in the left margin.
+// @version      1.4.0
+// @description  Press H to toggle left-side media previews that follow J/K feed navigation.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
 // @run-at       document-idle
@@ -94,12 +94,10 @@
     }
     const resize = new ResizeObserver(scheduleAlign);
     function dismiss() { selected?.toggle(false); }
-    function escape(e) { if (e.key === 'Escape') dismiss(); }
     function stopLane() {
         resize.disconnect();
         window.removeEventListener('scroll',scheduleAlign);
         window.removeEventListener('resize',dismiss);
-        document.removeEventListener('keydown',escape);
         release(selected.media);
         selected = null;
     }
@@ -163,10 +161,7 @@
         function toggle(open) {
             if (open && selected) dismiss();
             if (!open && selected === entry) stopLane();
-            if (open) {
-                selected = entry;
-                document.addEventListener('keydown',escape);
-            }
+            if (open) selected = entry;
             if (open && place(entry)) {
                 resize.observe(media);
                 window.addEventListener('scroll',scheduleAlign,{passive:true});
@@ -179,6 +174,7 @@
         }
         entries.set(box,entry);
         toggle(false);
+        if (following && !selected && document.activeElement !== document.body) schedulePreview();
     }
 
     const posts = '[data-pagelet^="FeedUnit"],article,[role="article"],[role="feed"] > *';
@@ -186,7 +182,7 @@
         return node.closest('[data-pagelet^="FeedUnit"]') ||
             node.closest('article,[role="article"]') || node.closest('[role="feed"] > *');
     }
-    function currentEntry() {
+    function currentEntry(allowHover = false) {
         const focus = document.activeElement;
         // Facebook can focus the card itself or a link inside the card.
         if (focus && focus !== document.body) {
@@ -201,29 +197,60 @@
             if (!target.closest(scope)) return null;
         }
         // With no keyboard focus, prefer a hovered card, then the first visible card.
-        const hovered = document.querySelector('main article:hover,[role="article"]:hover,[data-pagelet^="FeedUnit"]:hover,[role="feed"] > :hover');
-        if (hovered) return entries.get(hovered.querySelector('[data-fcm]'));
-        if (selected) return selected;
+        const hovered = allowHover && document.querySelector('main article:hover,[role="article"]:hover,[data-pagelet^="FeedUnit"]:hover,[role="feed"] > :hover');
+        if (hovered) return entries.get(hovered.matches('[data-fcm]') ? hovered : hovered.querySelector('[data-fcm]'));
         for (const card of document.querySelectorAll(posts + ',[data-fcm]')) {
             const r = card.getBoundingClientRect();
             if (r.bottom < 48 || r.top >= innerHeight || !r.width) continue;
             return entries.get(card.matches('[data-fcm]') ? card : card.querySelector('[data-fcm]'));
         }
     }
+    // Follow mode survives posts without attachments and temporarily hidden previews.
+    let following = false, previewFrame = 0, settleTimer = 0;
+    function syncPreview(allowHover = false) {
+        if (!following) return;
+        const entry = currentEntry(allowHover);
+        if (entry === selected) return;
+        if (entry) entry.toggle(true);
+        else dismiss();
+    }
+    function schedulePreview() {
+        if (!following || previewFrame) return;
+        previewFrame = requestAnimationFrame(() => {
+            previewFrame = 0;
+            syncPreview();
+        });
+    }
+    function onFocus(e) {
+        if (e.target.closest?.(scope) && !e.target.isContentEditable) schedulePreview();
+    }
+    function stopFollowing() {
+        following = false;
+        document.removeEventListener('focusin',onFocus,true);
+        cancelAnimationFrame(previewFrame);
+        previewFrame = 0;
+        clearTimeout(settleTimer);
+        dismiss();
+    }
     function shortcut(e) {
         if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
             e.target.isContentEditable || e.target.closest?.('input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="dialog"]')) return;
         const key = e.key.toLowerCase();
-        if (key === 'j' || key === 'k') {
-            dismiss();
+        if (following && key === 'escape') return stopFollowing();
+        if (following && (key === 'j' || key === 'k')) {
+            // Read Facebook's selection after its own handler and any delayed scroll.
+            schedulePreview();
+            clearTimeout(settleTimer);
+            settleTimer = setTimeout(schedulePreview,250);
             return; // Facebook owns navigation.
         }
         if (key !== 'h' || e.repeat) return;
-        const entry = currentEntry();
-        if (!entry) return;
         e.preventDefault();
         e.stopPropagation();
-        entry.toggle(entry !== selected);
+        if (following) return stopFollowing();
+        following = true;
+        document.addEventListener('focusin',onFocus,true);
+        syncPreview(true);
     }
 
     let active = false, frame = 0;
@@ -270,6 +297,7 @@
             document.addEventListener('play',onPlay,true);
             queue(document.body);
         } else {
+            stopFollowing();
             window.removeEventListener('keydown',shortcut,true);
             observer.disconnect();
             document.removeEventListener('load',onLoad,true);
@@ -283,15 +311,16 @@
     window.addEventListener('urlchange',route);
     window.addEventListener('popstate',route);
     if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Compact Media 1.3 – Rescan and show status', () => {
+        GM_registerMenuCommand('Compact Media 1.4 – Rescan and show status', () => {
             route();
             if (!active) return alert('Compact Media is only active on Facebook Home.');
             for (const box of entries.keys()) clear(box);
             queue(document.body);
-            requestAnimationFrame(() => alert('Compact Media 1.3 · Home\n' +
+            requestAnimationFrame(() => alert('Compact Media 1.4 · Home\n' +
+                'Follow mode: ' + (following ? 'on' : 'off') + '\n' +
                 document.querySelectorAll('[role="feed"]').length + ' feed containers\n' +
                 Array.from(document.querySelectorAll(assets)).filter(el => el.closest(scope)).length +
-                ' media candidates (including icons)\n' + entries.size + ' media toggles'));
+                ' media candidates (including icons)\n' + entries.size + ' attachments'));
         });
     }
     route();
