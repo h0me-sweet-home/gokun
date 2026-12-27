@@ -1,8 +1,8 @@
 ﻿// ==UserScript==
 // @name         Facebook Compact Post Media
 // @namespace    local.facebook.minimal
-// @version      1.2.0
-// @description  Show the selected post's original media in the unused right margin.
+// @version      1.3.0
+// @description  Press H to toggle the focused post's media in the left margin.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
 // @run-at       document-idle
@@ -21,18 +21,6 @@
     const controls = 'h2,h3,h4,[contenteditable="true"],[role="toolbar"],[aria-label="Like"],[aria-label="Comment"]';
     GM_addStyle(`
         [data-fcm="closed"] > .fcm-attachment { display:none !important }
-        button.fcm-toggle {
-            display:flex; align-items:center; gap:7px; align-self:flex-start;
-            margin:5px 12px 9px; padding:5px 11px; border:0; border-radius:16px;
-            cursor:pointer; color:var(--accent,#0866ff); background:#1877f215;
-            font:600 13px/18px system-ui,sans-serif;
-        }
-        button.fcm-toggle:hover { background:#1877f22b }
-        button.fcm-toggle:focus-visible { outline:2px solid currentColor }
-        button.fcm-toggle::before { content:"+"; font-size:16px }
-        button.fcm-toggle[aria-expanded="true"]::before { content:"−" }
-        button.fcm-toggle { min-width:112px; justify-content:center }
-        button.fcm-toggle[aria-expanded="true"] { background:#0866ff; color:white }
         .fcm-attachment.fcm-lane {
             position:fixed !important; inset:var(--fcm-top) auto auto var(--fcm-left) !important;
             width:var(--fcm-width) !important; min-width:0 !important; max-width:none !important;
@@ -54,18 +42,21 @@
     const entries = new Map();
     let selected = null, layoutFrame = 0;
     function place(entry) {
-        const {media,button,box} = entry;
+        const {media,box} = entry;
         const viewport = document.documentElement.clientWidth;
         // Allow for inset shared posts and the rounded edge of the outer card.
-        let edge = box.getBoundingClientRect().right;
+        let edge = box.getBoundingClientRect().left;
         for (let p = box.parentElement; p && p !== document.body; p = p.parentElement) {
             const r = p.getBoundingClientRect();
             if (r.width >= 420 && r.width <= viewport - 200 &&
-                Math.abs((r.left + r.right) / 2 - viewport / 2) < 60) edge = Math.max(edge,r.right);
+                Math.abs((r.left + r.right) / 2 - viewport / 2) < 60) edge = Math.min(edge,r.left);
             if (p.matches('[role="feed"],main,[role="main"]')) break;
         }
-        const left = Math.ceil(edge) + 14;
-        const width = Math.min(490,viewport - left - 12);
+        const rail = document.getElementById('fb-side-rail');
+        const start = Math.ceil(rail?.getBoundingClientRect().right || 0) + 12;
+        const right = Math.floor(edge) - 14;
+        const width = Math.min(490,right - start);
+        const left = right - width;
         if (width < 210 || !media.showPopover || media.hasAttribute('popover')) return false;
         // The browser's top layer escapes overflow clipping without moving React nodes.
         media.style.setProperty('--fcm-left',left + 'px');
@@ -91,11 +82,11 @@
     function align() {
         layoutFrame = 0;
         if (!selected) return;
-        const {button,media} = selected;
-        const r = button.getBoundingClientRect();
+        const {box,media} = selected;
+        const r = (postFor(box) || box).getBoundingClientRect();
         if (r.bottom < 0 || r.top > innerHeight) return selected.toggle(false);
         const maxTop = innerHeight - media.getBoundingClientRect().height - 16;
-        const top = Math.round(Math.max(16,Math.min(r.top - 10,maxTop)));
+        const top = Math.round(Math.max(16,Math.min(r.top,maxTop)));
         media.style.setProperty('--fcm-top',top + 'px');
     }
     function scheduleAlign() {
@@ -116,8 +107,7 @@
         const old = entries.get(post);
         if (!old) return;
         if (old === selected) dismiss();
-        const {box, media, button} = old;
-        button.remove();
+        const {box, media} = old;
         box.removeAttribute('data-fcm');
         media.classList.remove('fcm-attachment');
         entries.delete(post);
@@ -156,7 +146,7 @@
                 break;
             }
             if (wrap === boundary || wrap.matches(controls) || wrap.querySelector(controls) ||
-                wrap.querySelector('.fcm-toggle') || wrap.querySelector(message) ||
+                wrap.querySelector('[data-fcm]') || wrap.querySelector(message) ||
                 wrap.querySelector('[role="article"],[data-pagelet^="FeedUnit"]')) break;
             if (wrap.textContent.trim() && !wrap.matches('a,[role="link"]') &&
                 wrap.children.length > 1 && !wrap.matches('[role="button"]') &&
@@ -168,36 +158,72 @@
         if (!box || box.hasAttribute('data-fcm') || box.matches('main,[role="main"],[role="feed"]') ||
             box.closest('a,button,[role="button"]') ||
             media.querySelector(controls) || media === boundary) return;
-        const post = box;
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'fcm-toggle';
         media.classList.add('fcm-attachment');
-        const entry = {box,asset,media,button,toggle};
+        const entry = {box,asset,media,toggle};
         function toggle(open) {
             if (open && selected) dismiss();
             if (!open && selected === entry) stopLane();
-            if (open && place(entry)) {
+            if (open) {
                 selected = entry;
+                document.addEventListener('keydown',escape);
+            }
+            if (open && place(entry)) {
                 resize.observe(media);
                 window.addEventListener('scroll',scheduleAlign,{passive:true});
                 window.addEventListener('resize',dismiss);
-                document.addEventListener('keydown',escape);
                 scheduleAlign();
             }
             box.setAttribute('data-fcm',open ? 'open' : 'closed');
-            button.setAttribute('aria-expanded',String(open));
-            button.textContent = open ? 'Hide media' : 'Show media';
             if (!open) media.querySelectorAll('video').forEach(v => v.pause());
             if (!open && media.tagName === 'VIDEO') media.pause();
         }
-        button.addEventListener('click', e => {
-            e.stopPropagation();
-            toggle(box.getAttribute('data-fcm') !== 'open');
-        });
-        entries.set(post,entry);
-        media.before(button);
+        entries.set(box,entry);
         toggle(false);
+    }
+
+    const posts = '[data-pagelet^="FeedUnit"],article,[role="article"],[role="feed"] > *';
+    function postFor(node) {
+        return node.closest('[data-pagelet^="FeedUnit"]') ||
+            node.closest('article,[role="article"]') || node.closest('[role="feed"] > *');
+    }
+    function currentEntry() {
+        const focus = document.activeElement;
+        // Facebook can focus the card itself or a link inside the card.
+        if (focus && focus !== document.body) {
+            const id = focus.getAttribute('aria-activedescendant');
+            const target = (id && document.getElementById(id)) || focus;
+            const post = postFor(target);
+            for (let node = target; node && !node.matches('main,[role="main"],[role="feed"],body'); node = node.parentElement) {
+                const box = node.matches('[data-fcm]') ? node : node.querySelector('[data-fcm]');
+                if (entries.has(box)) return entries.get(box);
+                if (node === post) return null;
+            }
+            if (!target.closest(scope)) return null;
+        }
+        // With no keyboard focus, prefer a hovered card, then the first visible card.
+        const hovered = document.querySelector('main article:hover,[role="article"]:hover,[data-pagelet^="FeedUnit"]:hover,[role="feed"] > :hover');
+        if (hovered) return entries.get(hovered.querySelector('[data-fcm]'));
+        if (selected) return selected;
+        for (const card of document.querySelectorAll(posts + ',[data-fcm]')) {
+            const r = card.getBoundingClientRect();
+            if (r.bottom < 48 || r.top >= innerHeight || !r.width) continue;
+            return entries.get(card.matches('[data-fcm]') ? card : card.querySelector('[data-fcm]'));
+        }
+    }
+    function shortcut(e) {
+        if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+            e.target.isContentEditable || e.target.closest?.('input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="dialog"]')) return;
+        const key = e.key.toLowerCase();
+        if (key === 'j' || key === 'k') {
+            dismiss();
+            return; // Facebook owns navigation.
+        }
+        if (key !== 'h' || e.repeat) return;
+        const entry = currentEntry();
+        if (!entry) return;
+        e.preventDefault();
+        e.stopPropagation();
+        entry.toggle(entry !== selected);
     }
 
     let active = false, frame = 0;
@@ -211,7 +237,7 @@
     function flush() {
         frame = 0;
         for (const [box,old] of entries) {
-            if (!box.isConnected || old.button.parentElement !== box ||
+            if (!box.isConnected ||
                 old.media.parentElement !== box || !old.media.contains(old.asset)) {
                 clear(box);
                 if (box.isConnected) queue(box);
@@ -238,11 +264,13 @@
         if (active === home) return;
         active = home;
         if (active) {
+            window.addEventListener('keydown',shortcut,true);
             observer.observe(document.body,{childList:true,subtree:true});
             document.addEventListener('load',onLoad,true);
             document.addEventListener('play',onPlay,true);
             queue(document.body);
         } else {
+            window.removeEventListener('keydown',shortcut,true);
             observer.disconnect();
             document.removeEventListener('load',onLoad,true);
             document.removeEventListener('play',onPlay,true);
@@ -255,12 +283,12 @@
     window.addEventListener('urlchange',route);
     window.addEventListener('popstate',route);
     if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Compact Media 1.2 – Rescan and show status', () => {
+        GM_registerMenuCommand('Compact Media 1.3 – Rescan and show status', () => {
             route();
             if (!active) return alert('Compact Media is only active on Facebook Home.');
             for (const box of entries.keys()) clear(box);
             queue(document.body);
-            requestAnimationFrame(() => alert('Compact Media 1.2 · Home\n' +
+            requestAnimationFrame(() => alert('Compact Media 1.3 · Home\n' +
                 document.querySelectorAll('[role="feed"]').length + ' feed containers\n' +
                 Array.from(document.querySelectorAll(assets)).filter(el => el.closest(scope)).length +
                 ' media candidates (including icons)\n' + entries.size + ' media toggles'));
