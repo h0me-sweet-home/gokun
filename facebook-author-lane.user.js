@@ -1,12 +1,13 @@
 ﻿// ==UserScript==
 // @name         Facebook Author Lane
 // @namespace    local.facebook.minimal
-// @version      1.0.0
+// @version      1.1.0
 // @description  Place the original author header beside each desktop Home feed post.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
 // @run-at       document-idle
 // @grant        GM_addStyle
+// @grant        GM_registerMenuCommand
 // @grant        window.onurlchange
 // @noframes
 // ==/UserScript==
@@ -14,16 +15,16 @@
 (() => {
     'use strict';
     const desktop = matchMedia('(min-width: 1100px)');
-    const heading = 'h2,h3,h4,[role="heading"],strong,a[role="link"] [dir="auto"]';
+    const message = '[data-ad-preview="message"],[data-ad-comet-preview="message"],[data-ad-rendering-role="story_message"],.fcm-plain';
+    const name = '[data-ad-rendering-role="profile_name"],h2,h3,h4,[role="heading"],strong';
     const avatar = 'svg image,img';
+    const seeds = message + ',' + avatar + ',' + name;
     const boundary = '[data-pagelet^="FeedUnit"],[role="article"],article,[role="feed"] > *';
-    const ignore = '[role="dialog"],[role="comment"],[role="navigation"],[contenteditable="true"],[aria-label^="Comment by"],[aria-label^="Reply by"],.fcm-attachment';
-    const body = '[data-ad-preview="message"],[data-ad-comet-preview="message"],[data-ad-rendering-role="story_message"],[role="toolbar"],[aria-label="Like"],[contenteditable="true"],video,.fcm-attachment';
+    const root = 'main,[role="main"],[role="feed"],body';
+    const composer = '[data-pagelet*="Composer"],[aria-label="Create a post"],[aria-label="Create post"]';
+    const ignore = composer + ',[role="dialog"],[role="comment"],[role="navigation"],[contenteditable="true"],[aria-label^="Comment by"],[aria-label^="Reply by"],.fcm-attachment,.fal-row';
+    const content = message + ',.fcm-attachment,video,[role="toolbar"],[aria-label="Like"],a[href*="/photo/"]';
     GM_addStyle(`
-        .fal-wide {
-            width:var(--fal-width) !important; max-width:none !important;
-            flex-shrink:0 !important; box-sizing:border-box !important;
-        }
         .fal-row {
             position:relative !important; box-sizing:border-box !important;
             padding-left:var(--fal-lane) !important; padding-top:7px !important;
@@ -48,7 +49,13 @@
     `);
 
     const rows = new Map();
-    const wide = new Set();
+    const deferred = new IntersectionObserver(records => {
+        for (const {target,isIntersecting} of records) if (isIntersecting) {
+            deferred.unobserve(target);
+            for (const seed of target.querySelectorAll(seeds)) seen.add(seed);
+        }
+        if (seen.size && !frame) frame = requestAnimationFrame(flush);
+    });
     const seen = new Set();
     let frame = 0, resizeTimer;
     const heights = new ResizeObserver(records => {
@@ -59,78 +66,71 @@
         }
     });
 
-    function widen(row) {
-        // Expand only the centered column. Leave its left edge beside the media lane.
-        const viewport = document.documentElement.clientWidth;
-        const path = [];
-        for (let p = row; p && p !== document.body; p = p.parentElement) {
-            if (wide.has(p)) break;
-            const r = p.getBoundingClientRect();
-            if (r.width > 760 || r.width < 480 || Math.abs(r.left + r.right - viewport) > 60) break;
-            path.push(p);
-        }
-        const column = path.at(-1);
-        if (!column) return;
-        if (wide.has(column.parentElement)) {
-            for (const p of path) {
-                p.style.setProperty('--fal-width','100%');
-                p.classList.add('fal-wide');
-                wide.add(p);
+    function has(node,selector) {
+        return node.matches(selector) || !!node.querySelector(selector);
+    }
+
+    function isHeader(node) {
+        if (node.offsetHeight < 24 || node.offsetHeight > 148 ||
+            has(node,composer + ',[role="feed"],[contenteditable="true"],' + message + ',video')) return false;
+        const picture = node.querySelector(avatar);
+        if (!picture) return false;
+        const size = (picture.closest('svg') || picture).getBoundingClientRect();
+        if (size.width < 22 || size.width > 76 || size.height > 76) return false;
+        // Composer avatars have no linked byline or post heading beside them.
+        return !!node.querySelector(name) || Array.from(node.querySelectorAll('a[href],[role="link"]'))
+            .some(link => link.textContent.trim() && !link.contains(picture));
+    }
+
+    // Find the two branches of a single card, never a composer/feed pair.
+    function findPair(seed) {
+        const limit = seed.closest(boundary);
+        const fromText = seed.matches(message);
+        for (let part = seed; part && part !== limit; part = part.parentElement) {
+            const row = part.parentElement;
+            if (!row || row.matches(root) || row.closest(ignore)) break;
+            if (row.offsetWidth < 460 || row.offsetWidth > 980) continue;
+            let header = part;
+            if (fromText) {
+                header = part.previousElementSibling;
+                while (header && !header.offsetHeight) header = header.previousElementSibling;
+                if (!header) continue;
             }
-            return;
-        }
-        const before = column.getBoundingClientRect();
-        const extra = Math.min(250,Math.floor(viewport - before.right - 28));
-        if (extra < 150 || column.parentElement.clientWidth < before.width + extra) return;
-        for (const p of path) {
-            if (p !== column && getComputedStyle(p).maxWidth === 'none') continue;
-            p.style.setProperty('--fal-width',p === column ? (before.width + extra) + 'px' : '100%');
-            p.classList.add('fal-wide');
-            wide.add(p);
-        }
-        const after = column.getBoundingClientRect();
-        const shift = Math.round(before.left - after.left);
-        if (shift && getComputedStyle(column).translate === 'none') {
-            column.style.setProperty('--fal-shift',shift + 'px');
-            column.classList.add('fal-offset');
+            if (!header.nextElementSibling || !isHeader(header)) continue;
+            if (row.querySelector('[role="feed"],[data-pagelet^="FeedUnit"],.fal-row,' + composer)) break;
+            if (!limit && row.querySelectorAll('[data-ad-preview="message"]').length > 1) break;
+            if (!fromText) {
+                let next = header.nextElementSibling;
+                while (next && !next.offsetHeight && !has(next,content)) next = next.nextElementSibling;
+                if (!next || next.matches(boundary) || next.querySelector('article,[role="article"]') &&
+                    !has(next,message)) continue;
+                if (!has(next,content) && !(has(next,'[dir="auto"],p') &&
+                    next.textContent.trim() && !next.querySelector(name))) continue;
+            }
+            return {row,header};
         }
     }
-    GM_addStyle('.fal-offset { translate:var(--fal-shift) 0 !important }');
 
-    function inspect(title) {
-        if (!title.isConnected || title.closest(ignore + ',.fal-row,.fal-header,' + body) ||
-            !title.closest('main,[role="main"],[role="feed"]')) return;
-        const post = title.closest(boundary);
-        if (post && post.querySelector('.fal-header')) return;
-        // The first full-width row containing both the byline and avatar is the header.
-        let header = title;
-        while (header && header !== post && !header.matches('main,[role="main"],[role="feed"]')) {
-            if (header.querySelector(body)) return;
-            if (header.querySelector(avatar) && header.offsetWidth >= 450 &&
-                header.offsetHeight > 0 && header.offsetHeight < 150) break;
-            header = header.parentElement;
+    function inspect(seed) {
+        if (!seed.isConnected || seed.closest(ignore) ||
+            !seed.closest('main,[role="main"],[role="feed"]')) return;
+        if (seed.matches(avatar)) {
+            const picture = seed.closest('svg') || seed;
+            if (picture.clientWidth > 76 || picture.clientWidth < 22) return;
         }
-        if (!header || header === post || header.matches('main,[role="main"],[role="feed"]')) return;
-        // Include the outer wrapper with the overflow menu, but never the message.
-        while (header.parentElement !== post &&
-               (header.parentElement.children.length === 1 ||
-                (header.parentElement.querySelector('[role="button"],button') &&
-                 !header.parentElement.querySelector(body))) &&
-               !header.parentElement.matches('main,[role="main"],[role="feed"],article,[role="article"]') &&
-               header.parentElement.offsetHeight <= header.offsetHeight + 32) header = header.parentElement;
-        const row = header.parentElement;
-        if (!row || rows.has(row) || row.matches('[role="feed"],main,[role="main"]') ||
-            !header.nextElementSibling || row.offsetWidth < 480 || header.querySelector(body)) return;
-        if (!post && !row.querySelector(body) && !row.closest('[data-virtualized]') &&
-            !header.querySelector('a[href]')) return;
-        widen(row);
+        const card = seed.closest(boundary);
+        if (card?.querySelector('.fal-header')) return;
+        if (!seed.getClientRects().length) return;
+        const pair = findPair(seed);
+        if (!pair) return;
+        const {row,header} = pair;
         const width = row.clientWidth;
         const start = Math.ceil(document.getElementById('fb-side-rail')?.getBoundingClientRect().right || 0) + 12;
         const end = Math.floor(row.getBoundingClientRect().left) - 14;
         const preview = Math.min(490,Math.max(1,end - start));
         row.style.setProperty('--fal-preview-left',(end - preview) + 'px');
         row.style.setProperty('--fal-preview-width',preview + 'px');
-        row.style.setProperty('--fal-lane',Math.min(250,Math.floor(width * 0.32)) + 'px');
+        row.style.setProperty('--fal-lane',Math.min(225,Math.floor(width * 0.33)) + 'px');
         row.classList.add('fal-row');
         header.classList.add('fal-header');
         rows.set(row,header);
@@ -152,18 +152,16 @@
         for (const [row,header] of rows) {
             if (!row.isConnected || header.parentElement !== row) restore(row,header);
         }
-        for (const el of wide) if (!el.isConnected) resetWidth(el);
-        for (const title of seen) inspect(title);
+
+        for (const seed of seen) inspect(seed);
         seen.clear();
     }
     function queue(el) {
         if (el.nodeType !== 1) return;
-        if (el.matches(heading)) seen.add(el);
-        for (const title of el.querySelectorAll(heading)) seen.add(title);
-        if (el.matches(avatar)) {
-            const title = el.closest(boundary)?.querySelector(heading);
-            if (title) seen.add(title);
-        }
+        if (el.matches('[role="feed"] > *')) deferred.observe(el);
+        for (const unit of el.querySelectorAll('[role="feed"] > *')) deferred.observe(unit);
+        if (el.matches(seeds)) seen.add(el);
+        for (const seed of el.querySelectorAll(seeds)) seen.add(seed);
     }
     const observer = new MutationObserver(records => {
         let removed = false;
@@ -173,19 +171,13 @@
         }
         if (!frame && (seen.size || removed)) frame = requestAnimationFrame(flush);
     });
-    function resetWidth(el) {
-        el.classList.remove('fal-wide','fal-offset');
-        el.style.removeProperty('--fal-width');
-        el.style.removeProperty('--fal-shift');
-        wide.delete(el);
-    }
     function setup() {
         observer.disconnect();
         cancelAnimationFrame(frame);
         frame = 0;
         seen.clear();
         for (const [row,header] of rows) restore(row,header);
-        for (const el of wide) resetWidth(el);
+        deferred.disconnect();
         if (!desktop.matches || !['/', '/home.php'].includes(location.pathname)) return;
         observer.observe(document.body,{childList:true,subtree:true});
         queue(document.body);
@@ -197,5 +189,16 @@
     });
     window.addEventListener('urlchange',setup);
     window.addEventListener('popstate',setup);
+    if (typeof GM_registerMenuCommand === 'function') {
+        GM_registerMenuCommand('Author Lane 1.1 – Rescan and show status', () => {
+            setup();
+            requestAnimationFrame(() => alert([
+                'Author Lane 1.1',
+                'Message markers: ' + document.querySelectorAll(message).length,
+                'Feed units: ' + document.querySelectorAll(boundary).length,
+                'Author rows: ' + rows.size
+            ].join('\n')));
+        });
+    }
     setup();
 })();
