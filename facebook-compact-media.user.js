@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Facebook Compact Post Media
 // @namespace    local.facebook.minimal
-// @version      1.5.0
+// @version      1.5.1
 // @description  Press H to toggle left-side media previews that follow J/K feed navigation.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
@@ -48,7 +48,7 @@
         .fcm-lane :is(img,video) { max-width:100% !important }
         :is(img,video).fcm-lane { object-fit:contain !important }
         .fcm-lane::backdrop { pointer-events:none; background:transparent }
-        .fcm-lane:popover-open { display:block !important }
+        .fcm-lane:popover-open { display:var(--fcm-display,block) !important }
         .fcm-lane :is(img,video):only-child:not([style*="position"]) {
             object-fit:contain;
         }
@@ -123,6 +123,7 @@
         const {box, media} = old;
         box.removeAttribute('data-fcm');
         media.classList.remove('fcm-attachment');
+        media.style.removeProperty('--fcm-display');
         entries.delete(post);
     }
 
@@ -170,15 +171,44 @@
             return;
         }
     }
+    // Ads can have several rows of linked tiles, each with its own overlay.
+    // Find their shared container before the single-attachment walk stops at a label.
+    function galleryFor(asset,boundary) {
+        let gallery = null;
+        const stop = controls + ',' + message + ',.fcm-plain,article,[role="article"],[data-pagelet^="FeedUnit"]';
+        for (let node = asset.parentElement; node && node !== boundary; node = node.parentElement) {
+            if (node.matches(stop) || node.querySelector(stop)) break;
+            if (node.children.length < 2) continue;
+            let tiles = 0, caption = false;
+            for (const child of node.children) {
+                if (child.contains(asset) || child.matches('.fcm-attachment') ||
+                    child.querySelector('.fcm-attachment') ||
+                    (child.matches(assets) && isAttachment(child)) ||
+                    Array.from(child.querySelectorAll(assets)).some(isAttachment)) {
+                    tiles++;
+                } else if (child.textContent.trim() && !/^\+\s*\d+$/.test(child.textContent.trim())) {
+                    caption = true;
+                    break;
+                }
+            }
+            if (caption) {
+                if (gallery) break;
+                continue;
+            }
+            if (tiles >= 2) gallery = node;
+        }
+        return gallery;
+    }
     function inspect(asset) {
         if (asset.closest('.fcm-plain,.fcm-attachment') || !asset.closest(scope) || !isAttachment(asset)) return;
         const boundary = asset.closest(scope);
         if (!boundary) return;
+        const gallery = galleryFor(asset,boundary);
         // Walk out from the photo, stopping before the header or reactions.
         // This also handles multiple posts under a single feed child.
-        let media = asset.closest('svg') || asset;
+        let media = gallery || asset.closest('svg') || asset;
         const link = asset.closest('a,[role="link"]');
-        if (link && boundary.contains(link) && !link.querySelector(controls + ',' + message)) media = link;
+        if (link && link.contains(media) && boundary.contains(link) && !link.querySelector(controls + ',' + message)) media = link;
         while (media !== boundary) {
             const wrap = media.parentElement;
             if (!wrap || wrap.matches('[role="feed"],main,[role="main"]')) break;
@@ -204,6 +234,14 @@
         if (!box || box.hasAttribute('data-fcm') || box.matches('main,[role="main"],[role="feed"]') ||
             box.closest('a,button,[role="button"]') ||
             media.querySelector(controls) || media === boundary) return;
+        if (gallery) {
+            // Replace partial entries if further tiles arrived after the first render.
+            if (entries.has(gallery)) clear(gallery);
+            for (const part of gallery.querySelectorAll('[data-fcm]')) clear(part);
+            const display = getComputedStyle(media).display;
+            if (['flex','grid','inline-flex','inline-grid'].includes(display))
+                media.style.setProperty('--fcm-display',display);
+        }
         media.classList.add('fcm-attachment');
         const entry = {box,asset,media,toggle};
         function toggle(open) {
@@ -364,12 +402,12 @@
     window.addEventListener('urlchange',route);
     window.addEventListener('popstate',route);
     if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Compact Media 1.5 – Rescan and show status', () => {
+        GM_registerMenuCommand('Compact Media 1.5.1 – Rescan and show status', () => {
             route();
             if (!active) return alert('Compact Media is only active on Facebook Home.');
             for (const box of entries.keys()) clear(box);
             queue(document.body);
-            requestAnimationFrame(() => alert('Compact Media 1.5 · Home\n' +
+            requestAnimationFrame(() => alert('Compact Media 1.5.1 · Home\n' +
                 document.querySelectorAll('.fcm-plain').length + ' normalized text posts\n' +
                 'Follow mode: ' + (following ? 'on' : 'off') + '\n' +
                 document.querySelectorAll('[role="feed"]').length + ' feed containers\n' +
