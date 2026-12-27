@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Facebook Author Lane
 // @namespace    local.facebook.minimal
-// @version      1.4.1
+// @version      1.4.2
 // @description  Arrange authors, media and post actions around the desktop Home feed.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
@@ -42,6 +42,15 @@
             white-space:normal !important; overflow-wrap:anywhere;
         }
         .fal-header div { min-width:0 }
+        /* Remove Facebook's centering wrappers only along the normalized text path. */
+        .fal-row:has(.fcm-plain) { display:block !important }
+        .fal-row :not(.fal-header):not(.fal-row):has(> .fcm-plain),
+        .fal-row > :not(.fal-header):has(.fcm-plain),
+        .fal-row > :not(.fal-header) :not(.fal-header):has(.fcm-plain) {
+            display:block !important; width:auto !important; max-width:none !important;
+            min-width:0 !important; margin-inline:0 !important;
+            transform:none !important; position:static !important;
+        }
         .fal-avatar-overflow { overflow:visible !important }
         .fal-header { z-index:2 }
         .fal-card { position:relative }
@@ -453,10 +462,10 @@
     window.addEventListener('urlchange',setup);
     window.addEventListener('popstate',setup);
     if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Author Lane 1.4.1 – Rescan and show status', () => {
+        GM_registerMenuCommand('Author Lane 1.4.2 – Rescan and show status', () => {
             setup();
             setTimeout(() => alert([
-                'Author Lane 1.4.1',
+                'Author Lane 1.4.2',
                 'Action lanes: ' + strips.size,
                 'Message markers: ' + document.querySelectorAll(message).length,
                 'Feed units: ' + document.querySelectorAll(boundary).length,
