@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Facebook Author Lane
 // @namespace    local.facebook.minimal
-// @version      1.3.0
+// @version      1.4.0
 // @description  Arrange authors, media and post actions around the desktop Home feed.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
@@ -27,14 +27,14 @@
     GM_addStyle(`
         .fal-row {
             position:relative !important; box-sizing:border-box !important;
-            padding-left:var(--fal-lane) !important; padding-top:7px !important;
-            min-height:var(--fal-height,64px) !important;
+            padding-left:var(--fal-lane) !important; padding-block:4px !important;
+            min-height:var(--fal-height,52px) !important;
         }
         .fal-header {
             position:absolute !important; top:0 !important; left:0 !important;
             width:var(--fal-lane) !important; max-width:none !important;
             margin:0 !important; box-sizing:border-box !important;
-            padding:10px 8px 8px 10px !important;
+            padding:5px 6px 4px 7px !important;
             border-right:1px solid #8883;
             overflow-wrap:anywhere; text-align:start;
         }
@@ -42,6 +42,15 @@
             white-space:normal !important; overflow-wrap:anywhere;
         }
         .fal-header div { min-width:0 }
+        .fal-mt { margin-top:2px !important }
+        .fal-mb { margin-bottom:3px !important }
+        .fal-pt { padding-top:2px !important }
+        .fal-pb { padding-bottom:2px !important }
+        .fal-tight-feed { row-gap:4px !important }
+        .fal-card :is(div,section):has(> .fal-actions:only-child):not(.fal-row) {
+            min-height:0 !important; height:0 !important; margin-block:0 !important;
+            padding-block:0 !important; border-block:0 !important;
+        }
         .fal-header .fal-hidden-control { display:none !important }
         .fal-header .fal-lines {
             display:flex !important; flex-wrap:wrap !important;
@@ -68,13 +77,22 @@
         .fal-actions:popover-open {
             position:absolute !important; inset:var(--fal-y) auto auto var(--fal-x) !important;
             width:var(--fal-w) !important; min-width:0 !important; max-width:none !important;
-            box-sizing:border-box !important; margin:0 !important; padding:1px 6px !important;
+            box-sizing:border-box !important; margin:0 !important; padding:0 3px !important;
             background:var(--card-background,Canvas); color:var(--secondary-text,CanvasText);
-            border:0 !important; border-radius:12px; box-shadow:0 1px 3px #0002;
+            border:0 !important; border-radius:8px; box-shadow:0 1px 3px #0002;
             overflow:visible !important; transform:scale(.8) !important;
             transform-origin:top left !important; transition:none !important;
         }
         .fal-actions::backdrop { pointer-events:none; background:transparent }
+        @media (hover:hover) {
+            .fal-card:not(:focus-within,:hover) .fal-actions:not(:focus-within,:hover) {
+                opacity:0 !important; pointer-events:none !important;
+            }
+            /* Bridge the gap so the controls stay reachable with a mouse. */
+            .fal-actions:popover-open::before {
+                content:""; position:absolute; inset:-5px 100% -5px -16px;
+            }
+        }
         .fal-actions:not(:popover-open) { display:none !important }
         .fal-actions .fal-buttons, .fal-actions.fal-buttons:popover-open {
             display:flex !important; align-items:center; justify-content:space-between;
@@ -98,7 +116,7 @@
         for (const {target} of records) {
             const row = target.parentElement;
             if (rows.get(row) === target)
-                row.style.setProperty('--fal-height',Math.ceil(target.getBoundingClientRect().height + 3) + 'px');
+                row.style.setProperty('--fal-height',Math.ceil(target.getBoundingClientRect().height + 1) + 'px');
         }
     });
 
@@ -173,15 +191,55 @@
         heights.observe(header);
         sizes.observe(row);
         arrangeName(header);
+        compact(row,header);
         visible.observe(row);
+    }
+
+    const compacted = new Map();
+    function compact(row,header) {
+        const card = row.closest(boundary) || row;
+        const marked = new Set();
+        compacted.set(row,{card,marked});
+        card.classList.add('fal-card');
+        function trim(el) {
+            const css = getComputedStyle(el);
+            for (const [prop,tag] of [['marginTop','mt'],['marginBottom','mb'],
+                ['paddingTop','pt'],['paddingBottom','pb']]) {
+                const px = parseFloat(css[prop]);
+                if (px >= 5 && px <= 24) {
+                    el.classList.add('fal-'+tag);
+                    marked.add(el);
+                }
+            }
+        }
+        // Limit adjustments to the card shell, byline and message wrappers.
+        for (let p = row; p && !p.matches(root); p = p.parentElement) {
+            trim(p);
+            if (p === card) break;
+        }
+        const feed = card.parentElement;
+        if (feed?.matches('[role="feed"]') && parseFloat(getComputedStyle(feed).rowGap) > 4)
+            feed.classList.add('fal-tight-feed');
+        for (const el of header.querySelectorAll('div,h2,h3,h4')) trim(el);
+        const text = row.querySelector(message) || row.querySelector(':scope > p');
+        if (text && !text.closest('.fcm-attachment,[role="comment"]')) {
+            for (let p = text; p && p !== row; p = p.parentElement) trim(p);
+        }
     }
 
     function arrangeName(header) {
         // Hide only menu/dismiss controls, including their otherwise empty spacing.
-        for (const button of header.querySelectorAll('button,[role="button"],[aria-haspopup="menu"]')) {
+        for (const button of header.querySelectorAll('button,[role="button"],[aria-haspopup="menu"],[tabindex="0"]')) {
             const label = button.getAttribute('aria-label') || button.title || button.textContent.trim();
-            if (!/^(actions for |more actions|more options|options for |post options|hide post|hide ad|hide this |remove post|dismiss|close$|hide$|\.\.\.$|…$|×$|ซ่อนโพสต์|ตัวเลือกเพิ่มเติม|การดำเนินการสำหรับ|ปิด$|ẩn bài viết|tùy chọn khác)/i.test(label) &&
-                !(button.getAttribute('aria-haspopup') === 'menu' && !button.textContent.trim() && !label)) continue;
+            const rect = button.getBoundingClientRect(), box = header.getBoundingClientRect();
+            const trailingIcon = !button.textContent.trim() && !button.closest('a,[role="link"]') &&
+                !button.querySelector('img,svg image') && !!button.querySelector('svg,i,[role="img"]') &&
+                rect.width >= 14 && rect.width <= 48 && rect.height <= 48 &&
+                box.right - rect.right < 36 && rect.top - box.top < 34;
+            const menu = button.getAttribute('aria-haspopup') === 'menu' && !button.textContent.trim() && !label;
+            const dismiss = /^(hide$|hide all|show less|not interested|remove$|close post|ซ่อน$)/i.test(label);
+            const options = /^(actions for |more actions|more options|options for |post options|hide post|hide ad|hide this |remove post|dismiss|close$|\.\.\.$|…$|×$|ซ่อนโพสต์|ตัวเลือกเพิ่มเติม|การดำเนินการสำหรับ|ปิด$|ẩn bài viết|tùy chọn khác)/i.test(label);
+            if (!trailingIcon && !menu && !dismiss && !options) continue;
             let wrapper = button;
             while (wrapper.parentElement !== header && wrapper.parentElement.children.length === 1 &&
                 !wrapper.parentElement.textContent.trim()) wrapper = wrapper.parentElement;
@@ -253,7 +311,8 @@
         motion = 0;
         for (const row of live) {
             const r = row.getBoundingClientRect();
-            const width = Math.min(295,(document.documentElement.clientWidth - r.right - 28) / .8);
+            const available = Math.floor((document.documentElement.clientWidth - r.right - 28) / .8);
+            let width = Math.min(strips.get(row)?.preferredWidth || 255,available);
             if (width < 235) {
                 putBack(row);
                 continue;
@@ -276,12 +335,16 @@
             }
             const {strip} = item;
             // Absolute top-layer boxes scroll natively with the document.
-            strip.style.setProperty('--fal-x',Math.round(r.right + window.scrollX + 12)+'px');
+            strip.style.setProperty('--fal-x',Math.round(r.right + window.scrollX + 8)+'px');
             strip.style.setProperty('--fal-y',Math.round(r.top + window.scrollY + 4)+'px');
             strip.style.setProperty('--fal-w',Math.floor(width)+'px');
             if (!strip.matches(':popover-open')) {
                 try {
                     strip.showPopover();
+                    if ((strip.offsetHeight > 52 || strip.scrollWidth > width + 4) && available > width) {
+                        width = item.preferredWidth = Math.min(295,available);
+                        strip.style.setProperty('--fal-w',width+'px');
+                    }
                     if (strip.scrollWidth > width + 4 || strip.offsetHeight * .8 > r.height - 4)
                         putBack(row);
                 } catch { putBack(row); }
@@ -305,6 +368,12 @@
     },{rootMargin:'350px 0px'});
 
     function restore(row,header) {
+        const layout = compacted.get(row);
+        if (layout) {
+            layout.card.classList.remove('fal-card');
+            for (const el of layout.marked) el.classList.remove('fal-mt','fal-mb','fal-pt','fal-pb');
+            compacted.delete(row);
+        }
         visible.unobserve(row);
         sizes.unobserve(row);
         live.delete(row);
@@ -360,6 +429,7 @@
         frame = 0;
         seen.clear();
         for (const [row,header] of rows) restore(row,header);
+        document.querySelectorAll('.fal-tight-feed').forEach(el => el.classList.remove('fal-tight-feed'));
         deferred.disconnect();
         if (!desktop.matches || !['/', '/home.php'].includes(location.pathname)) return;
         observer.observe(document.body,{childList:true,subtree:true});
@@ -373,10 +443,10 @@
     window.addEventListener('urlchange',setup);
     window.addEventListener('popstate',setup);
     if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Author Lane 1.3 – Rescan and show status', () => {
+        GM_registerMenuCommand('Author Lane 1.4 – Rescan and show status', () => {
             setup();
             setTimeout(() => alert([
-                'Author Lane 1.3',
+                'Author Lane 1.4',
                 'Action lanes: ' + strips.size,
                 'Message markers: ' + document.querySelectorAll(message).length,
                 'Feed units: ' + document.querySelectorAll(boundary).length,
