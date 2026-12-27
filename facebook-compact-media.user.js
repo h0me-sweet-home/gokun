@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Facebook Compact Post Media
 // @namespace    local.facebook.minimal
-// @version      1.5.1
+// @version      1.6.0
 // @description  Press H to toggle left-side media previews that follow J/K feed navigation.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
@@ -37,15 +37,26 @@
         .fcm-plain a { color:var(--accent,#0866ff) !important }
         .fcm-plain .fcm-decoration { display:none !important }
         .fcm-attachment.fcm-lane {
-            position:fixed !important; inset:var(--fcm-top) auto auto var(--fcm-left) !important;
+            position:fixed !important; inset:0 auto auto var(--fcm-left) !important;
             width:var(--fcm-width) !important; min-width:0 !important; max-width:none !important;
-            height:auto !important; max-height:calc(100dvh - 32px) !important;
+            height:100dvh !important; min-height:0 !important; max-height:100dvh !important;
             margin:0 !important; padding:0 !important; border:0 !important;
             box-sizing:border-box !important; overflow:auto !important;
-            border-radius:14px; background-color:var(--card-background,white);
+            border-radius:0; background-color:var(--card-background,white);
             box-shadow:0 2px 14px #0002; color:inherit; transform:none !important;
         }
         .fcm-lane :is(img,video) { max-width:100% !important }
+        .fcm-lane .fcm-fill {
+            display:block !important; box-sizing:border-box !important;
+            height:100% !important; min-height:0 !important; max-height:100% !important;
+            width:100% !important; max-width:100% !important;
+            padding:0 !important; margin:0 !important; aspect-ratio:auto !important;
+            object-fit:contain !important; object-position:center !important;
+        }
+        .fcm-lane.fcm-backdrop, .fcm-lane .fcm-backdrop {
+            background-size:contain !important; background-position:center !important;
+            background-repeat:no-repeat !important;
+        }
         :is(img,video).fcm-lane { object-fit:contain !important }
         .fcm-lane::backdrop { pointer-events:none; background:transparent }
         .fcm-lane:popover-open { display:var(--fcm-display,block) !important }
@@ -55,7 +66,18 @@
     `);
 
     const entries = new Map();
-    let selected = null, layoutFrame = 0;
+    let selected = null, layoutFrame = 0, laneViewport = 0;
+    // Stretch only the wrappers of one attachment. Keep native album tiles intact.
+    function fitSingle({media,asset,gallery}) {
+        if (gallery || media.querySelectorAll('video').length > 1) return;
+        const video = media.querySelector('video');
+        if (!video && media.querySelectorAll('img,svg image').length > 1) return;
+        const target = video || asset.closest('svg') || asset;
+        if (!media.contains(target)) return;
+        if (target.matches('[style*="background-image"]')) target.classList.add('fcm-backdrop');
+        for (let node = target; node !== media; node = node.parentElement)
+            node.classList.add('fcm-fill');
+    }
     function place(entry) {
         const {media,box} = entry;
         const viewport = document.documentElement.clientWidth;
@@ -76,7 +98,8 @@
         // The browser's top layer escapes overflow clipping without moving React nodes.
         media.style.setProperty('--fcm-left',left + 'px');
         media.style.setProperty('--fcm-width',width + 'px');
-        media.style.setProperty('--fcm-top','16px');
+        laneViewport = viewport;
+        fitSingle(entry);
         media.classList.add('fcm-lane');
         media.setAttribute('popover','manual');
         try {
@@ -91,28 +114,28 @@
         if (!media.classList.contains('fcm-lane')) return;
         if (media.matches(':popover-open')) media.hidePopover();
         media.removeAttribute('popover');
-        media.classList.remove('fcm-lane');
-        for (const key of ['left','width','top']) media.style.removeProperty('--fcm-' + key);
+        media.classList.remove('fcm-lane','fcm-backdrop');
+        for (const node of media.querySelectorAll('.fcm-fill,.fcm-backdrop'))
+            node.classList.remove('fcm-fill','fcm-backdrop');
+        for (const key of ['left','width']) media.style.removeProperty('--fcm-' + key);
     }
     function align() {
         layoutFrame = 0;
         if (!selected) return;
-        const {box,media} = selected;
+        const {box} = selected;
         const r = (postFor(box) || box).getBoundingClientRect();
         if (r.bottom < 0 || r.top > innerHeight) return selected.toggle(false);
-        const maxTop = innerHeight - media.getBoundingClientRect().height - 16;
-        const top = Math.round(Math.max(16,Math.min(r.top,maxTop)));
-        media.style.setProperty('--fcm-top',top + 'px');
     }
     function scheduleAlign() {
         if (!layoutFrame) layoutFrame = requestAnimationFrame(align);
     }
-    const resize = new ResizeObserver(scheduleAlign);
+    function onResize() {
+        if (document.documentElement.clientWidth !== laneViewport) dismiss();
+    }
     function dismiss() { selected?.toggle(false); }
     function stopLane() {
-        resize.disconnect();
         window.removeEventListener('scroll',scheduleAlign);
-        window.removeEventListener('resize',dismiss);
+        window.removeEventListener('resize',onResize);
         release(selected.media);
         selected = null;
     }
@@ -243,15 +266,14 @@
                 media.style.setProperty('--fcm-display',display);
         }
         media.classList.add('fcm-attachment');
-        const entry = {box,asset,media,toggle};
+        const entry = {box,asset,media,gallery,toggle};
         function toggle(open) {
             if (open && selected) dismiss();
             if (!open && selected === entry) stopLane();
             if (open) selected = entry;
             if (open && place(entry)) {
-                resize.observe(media);
                 window.addEventListener('scroll',scheduleAlign,{passive:true});
-                window.addEventListener('resize',dismiss);
+                window.addEventListener('resize',onResize);
                 scheduleAlign();
             }
             box.setAttribute('data-fcm',open ? 'open' : 'closed');
@@ -402,12 +424,12 @@
     window.addEventListener('urlchange',route);
     window.addEventListener('popstate',route);
     if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Compact Media 1.5.1 – Rescan and show status', () => {
+        GM_registerMenuCommand('Compact Media 1.6 – Rescan and show status', () => {
             route();
             if (!active) return alert('Compact Media is only active on Facebook Home.');
             for (const box of entries.keys()) clear(box);
             queue(document.body);
-            requestAnimationFrame(() => alert('Compact Media 1.5.1 · Home\n' +
+            requestAnimationFrame(() => alert('Compact Media 1.6 · Home\n' +
                 document.querySelectorAll('.fcm-plain').length + ' normalized text posts\n' +
                 'Follow mode: ' + (following ? 'on' : 'off') + '\n' +
                 document.querySelectorAll('[role="feed"]').length + ' feed containers\n' +
