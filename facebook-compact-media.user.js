@@ -1,8 +1,8 @@
 ﻿// ==UserScript==
 // @name         Facebook Compact Post Media
 // @namespace    local.facebook.minimal
-// @version      1.6.0
-// @description  Press H to toggle left-side media previews that follow J/K feed navigation.
+// @version      1.7.0
+// @description  Press H for media previews and ; for See more / See less on the focused post.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
 // @run-at       document-idle
@@ -290,12 +290,15 @@
         return node.closest('[data-pagelet^="FeedUnit"]') ||
             node.closest('article,[role="article"]') || node.closest('[role="feed"] > *');
     }
-    function currentEntry(allowHover = false) {
+    function focusTarget() {
         const focus = document.activeElement;
+        const id = focus?.getAttribute('aria-activedescendant');
+        return (id && document.getElementById(id)) || focus;
+    }
+    function currentEntry(allowHover = false) {
+        const target = focusTarget();
         // Facebook can focus the card itself or a link inside the card.
-        if (focus && focus !== document.body) {
-            const id = focus.getAttribute('aria-activedescendant');
-            const target = (id && document.getElementById(id)) || focus;
+        if (target && target !== document.body) {
             const post = postFor(target);
             for (let node = target; node && !node.matches('main,[role="main"],[role="feed"],body'); node = node.parentElement) {
                 const box = node.matches('[data-fcm]') ? node : node.querySelector('[data-fcm]');
@@ -340,10 +343,50 @@
         clearTimeout(settleTimer);
         dismiss();
     }
+    function togglePostText(event) {
+        const target = focusTarget();
+        if (!target || target === document.body || target.closest(exclude)) return;
+        const card = postFor(target) || target.closest('.fal-row') ||
+            (target.matches('[tabindex]') && target.closest(scope) && !target.matches(scope) &&
+             target.querySelector('.fal-row'));
+        if (!card) return;
+        const skip = exclude + ',.fal-header,.fal-actions,.fcm-attachment,[data-ad-rendering-role="comment"]';
+        // Comments can be articles too. Only accept the article that owns the post header.
+        const articles = 'article,[role="article"]';
+        const owner = card.closest(articles) || card.querySelector('.fal-header')?.closest(articles);
+        if (owner?.parentElement?.closest(articles)) return;
+        const focusedArticle = target.closest(articles);
+        if (focusedArticle && focusedArticle !== owner) return;
+        const inPost = el => {
+            if (el.closest(skip)) return false;
+            const article = el.closest(articles);
+            return !article || article === owner;
+        };
+        const text = Array.from(card.querySelectorAll(message + ',.fcm-plain')).find(inPost);
+        const buttons = (text || card).querySelectorAll('button,[role="button"],[role="link"]:not([href])');
+        const labels = /^(see more|see less|ดูเพิ่มเติม|ดูน้อยลง|แสดงน้อยลง|xem thêm|ẩn bớt|thu gọn)$/i;
+        const control = Array.from(buttons).find(el => {
+            if (!inPost(el) || !el.getClientRects().length || el.matches(':disabled,[aria-disabled="true"]')) return false;
+            if (!text && !el.closest('[dir="auto"],p')) return false;
+            return [el.textContent,el.getAttribute('aria-label')].some(value =>
+                value && labels.test(value.trim().replace(/^[.…\s]+/,'')));
+        });
+        if (!control) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const top = card.getBoundingClientRect().top;
+        control.click();
+        requestAnimationFrame(() => {
+            if (!active || !card.isConnected || focusTarget() !== target) return;
+            const delta = card.getBoundingClientRect().top - top;
+            if (Math.abs(delta) > 1) window.scrollBy({top:delta,behavior:'instant'});
+        });
+    }
     function shortcut(e) {
         if (e.isComposing || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
             e.target.isContentEditable || e.target.closest?.('input,textarea,select,[role="textbox"],[role="searchbox"],[role="combobox"],[role="dialog"]')) return;
         const key = e.key.toLowerCase();
+        if (key === ';' && !e.repeat) return togglePostText(e);
         if (following && key === 'escape') return stopFollowing();
         if (following && (key === 'j' || key === 'k')) {
             // Read Facebook's selection after its own handler and any delayed scroll.
@@ -424,12 +467,12 @@
     window.addEventListener('urlchange',route);
     window.addEventListener('popstate',route);
     if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Compact Media 1.6 – Rescan and show status', () => {
+        GM_registerMenuCommand('Compact Media 1.7 – Rescan and show status', () => {
             route();
             if (!active) return alert('Compact Media is only active on Facebook Home.');
             for (const box of entries.keys()) clear(box);
             queue(document.body);
-            requestAnimationFrame(() => alert('Compact Media 1.6 · Home\n' +
+            requestAnimationFrame(() => alert('Compact Media 1.7 · Home\n' +
                 document.querySelectorAll('.fcm-plain').length + ' normalized text posts\n' +
                 'Follow mode: ' + (following ? 'on' : 'off') + '\n' +
                 document.querySelectorAll('[role="feed"]').length + ' feed containers\n' +
