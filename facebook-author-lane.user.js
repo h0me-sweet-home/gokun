@@ -1,7 +1,7 @@
 ﻿// ==UserScript==
 // @name         Facebook Author Lane
 // @namespace    local.facebook.minimal
-// @version      1.2.0
+// @version      1.3.0
 // @description  Arrange authors, media and post actions around the desktop Home feed.
 // @match        https://www.facebook.com/*
 // @match        https://facebook.com/*
@@ -42,6 +42,7 @@
             white-space:normal !important; overflow-wrap:anywhere;
         }
         .fal-header div { min-width:0 }
+        .fal-header .fal-hidden-control { display:none !important }
         .fal-header .fal-lines {
             display:flex !important; flex-wrap:wrap !important;
             align-items:center !important; gap:2px !important;
@@ -65,12 +66,13 @@
             width:var(--fal-preview-width) !important;
         }
         .fal-actions:popover-open {
-            position:fixed !important; inset:var(--fal-y) auto auto var(--fal-x) !important;
+            position:absolute !important; inset:var(--fal-y) auto auto var(--fal-x) !important;
             width:var(--fal-w) !important; min-width:0 !important; max-width:none !important;
-            box-sizing:border-box !important; margin:0 !important; padding:3px 8px !important;
+            box-sizing:border-box !important; margin:0 !important; padding:1px 6px !important;
             background:var(--card-background,Canvas); color:var(--secondary-text,CanvasText);
             border:0 !important; border-radius:12px; box-shadow:0 1px 3px #0002;
-            overflow:visible !important; transform:none !important;
+            overflow:visible !important; transform:scale(.8) !important;
+            transform-origin:top left !important; transition:none !important;
         }
         .fal-actions::backdrop { pointer-events:none; background:transparent }
         .fal-actions:not(:popover-open) { display:none !important }
@@ -175,6 +177,16 @@
     }
 
     function arrangeName(header) {
+        // Hide only menu/dismiss controls, including their otherwise empty spacing.
+        for (const button of header.querySelectorAll('button,[role="button"],[aria-haspopup="menu"]')) {
+            const label = button.getAttribute('aria-label') || button.title || button.textContent.trim();
+            if (!/^(actions for |more actions|more options|options for |post options|hide post|hide ad|hide this |remove post|dismiss|close$|hide$|\.\.\.$|…$|×$|ซ่อนโพสต์|ตัวเลือกเพิ่มเติม|การดำเนินการสำหรับ|ปิด$|ẩn bài viết|tùy chọn khác)/i.test(label) &&
+                !(button.getAttribute('aria-haspopup') === 'menu' && !button.textContent.trim() && !label)) continue;
+            let wrapper = button;
+            while (wrapper.parentElement !== header && wrapper.parentElement.children.length === 1 &&
+                !wrapper.parentElement.textContent.trim()) wrapper = wrapper.parentElement;
+            wrapper.classList.add('fal-hidden-control');
+        }
         const author = Array.from(header.querySelectorAll('a[href],[role="link"]'))
             .find(el => el.textContent.trim() && !el.querySelector(avatar)) || header.querySelector(name);
         if (!author) return;
@@ -241,7 +253,7 @@
         motion = 0;
         for (const row of live) {
             const r = row.getBoundingClientRect();
-            const width = Math.min(295,document.documentElement.clientWidth - r.right - 28);
+            const width = Math.min(295,(document.documentElement.clientWidth - r.right - 28) / .8);
             if (width < 235) {
                 putBack(row);
                 continue;
@@ -263,13 +275,14 @@
                 item.strip.setAttribute('popover','manual');
             }
             const {strip} = item;
-            strip.style.setProperty('--fal-x',Math.round(r.right + 12)+'px');
-            strip.style.setProperty('--fal-y',Math.round(r.top + 4)+'px');
+            // Absolute top-layer boxes scroll natively with the document.
+            strip.style.setProperty('--fal-x',Math.round(r.right + window.scrollX + 12)+'px');
+            strip.style.setProperty('--fal-y',Math.round(r.top + window.scrollY + 4)+'px');
             strip.style.setProperty('--fal-w',Math.floor(width)+'px');
             if (!strip.matches(':popover-open')) {
                 try {
                     strip.showPopover();
-                    if (strip.scrollWidth > width + 4 || strip.offsetHeight > r.height - 4)
+                    if (strip.scrollWidth > width + 4 || strip.offsetHeight * .8 > r.height - 4)
                         putBack(row);
                 } catch { putBack(row); }
             }
@@ -289,8 +302,7 @@
             }
         }
         schedule();
-    });
-    window.addEventListener('scroll',schedule,{passive:true});
+    },{rootMargin:'350px 0px'});
 
     function restore(row,header) {
         visible.unobserve(row);
@@ -298,8 +310,8 @@
         live.delete(row);
         scanned.delete(row);
         putBack(row);
-        for (const el of header.querySelectorAll('.fal-lines,.fal-byline'))
-            el.classList.remove('fal-lines','fal-byline');
+        for (const el of header.querySelectorAll('.fal-lines,.fal-byline,.fal-hidden-control'))
+            el.classList.remove('fal-lines','fal-byline','fal-hidden-control');
         heights.unobserve(header);
         header.classList.remove('fal-header');
         row.classList.remove('fal-row');
@@ -361,10 +373,10 @@
     window.addEventListener('urlchange',setup);
     window.addEventListener('popstate',setup);
     if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('Author Lane 1.2 – Rescan and show status', () => {
+        GM_registerMenuCommand('Author Lane 1.3 – Rescan and show status', () => {
             setup();
             setTimeout(() => alert([
-                'Author Lane 1.2',
+                'Author Lane 1.3',
                 'Action lanes: ' + strips.size,
                 'Message markers: ' + document.querySelectorAll(message).length,
                 'Feed units: ' + document.querySelectorAll(boundary).length,
